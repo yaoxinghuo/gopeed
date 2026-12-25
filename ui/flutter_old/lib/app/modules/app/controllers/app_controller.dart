@@ -38,6 +38,7 @@ import '../../../routes/app_pages.dart';
 import '../../../rpc/host_rpc_service.dart';
 import '../../../rpc/webview_rpc_service.dart';
 import '../../redirect/views/redirect_view.dart';
+import '../../../services/dock_progress_service.dart';
 import '../../../services/notification_service.dart';
 
 const unixSocketPath = 'gopeed.sock';
@@ -102,6 +103,9 @@ class AppController extends GetxController with WindowListener, TrayListener {
 
     if (Util.isDesktop()) {
       Get.put(NotificationService());
+      if (Util.isMacos()) {
+        Get.put(DockProgressService());
+      }
     }
 
     _initTray().onError(
@@ -125,6 +129,9 @@ class AppController extends GetxController with WindowListener, TrayListener {
 
   @override
   void onClose() {
+    if (Util.isMacos() && Get.isRegistered<DockProgressService>()) {
+      Get.delete<DockProgressService>();
+    }
     _linkSubscription?.cancel();
     trayManager.removeListener(this);
     if (!androidDialogMode) {
