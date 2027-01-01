@@ -50,8 +50,8 @@ class DockProgressView: NSView {
     }
 
     let tileSide = min(bounds.width, bounds.height)
-    let badgeDiameter = tileSide * 0.48
-    let badgeInset = tileSide * 0.015
+    let badgeDiameter = tileSide * 0.42
+    let badgeInset = tileSide * 0.04
     let badgeRect = CGRect(
       x: bounds.width - badgeDiameter - badgeInset,
       y: bounds.height - badgeDiameter - badgeInset,
