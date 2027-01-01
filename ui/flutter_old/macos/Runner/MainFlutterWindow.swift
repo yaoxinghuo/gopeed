@@ -59,7 +59,7 @@ class DockProgressView: NSView {
     }
 
     let tileSide = min(bounds.width, bounds.height)
-    let badgeDiameter = tileSide * (showsCompletion ? 0.2267 : 0.28)
+    let badgeDiameter = tileSide * (showsCompletion ? 0.26 : 0.28)
     let badgeInset = tileSide * (showsCompletion ? 0.05 : 0.04)
     let badgeRect = CGRect(
       x: bounds.width - badgeDiameter - badgeInset,
@@ -87,7 +87,7 @@ class DockProgressView: NSView {
     if showsCompletion {
       NSColor.white.setStroke()
       let check = NSBezierPath()
-      check.lineWidth = max(1.5, tileSide * 0.0233)
+      check.lineWidth = max(1.5, tileSide * 0.026)
       check.lineCapStyle = .round
       check.lineJoinStyle = .round
       check.move(to: CGPoint(
@@ -124,25 +124,28 @@ class DockProgressView: NSView {
     let ring = NSBezierPath()
     ring.lineWidth = ringLineWidth
     ring.lineCapStyle = .round
+    let startAngle: CGFloat
+    let endAngle: CGFloat
     if let progress {
-      let endAngle = -CGFloat.pi / 2 + CGFloat.pi * 2 * CGFloat(max(0, min(progress, 1)))
-      ring.appendArc(
-        withCenter: badgeCenter,
-        radius: ringRadius,
-        startAngle: -CGFloat.pi / 2,
-        endAngle: endAngle,
-        clockwise: true
-      )
+      startAngle = -CGFloat.pi / 2
+      endAngle = startAngle + CGFloat.pi * 2 * CGFloat(max(0, min(progress, 1)))
     } else {
       let elapsed = spinStart.map { Date().timeIntervalSince($0) } ?? 0
-      let startAngle = -CGFloat.pi / 2 + CGFloat(elapsed) * 2
-      ring.appendArc(
-        withCenter: badgeCenter,
-        radius: ringRadius,
-        startAngle: startAngle,
-        endAngle: startAngle + 1.6,
-        clockwise: true
+      startAngle = -CGFloat.pi / 2 + CGFloat(elapsed) * 2
+      endAngle = startAngle + 1.6
+    }
+    let segmentCount = max(2, Int((endAngle - startAngle) * 24))
+    for segment in 0...segmentCount {
+      let angle = startAngle + (endAngle - startAngle) * CGFloat(segment) / CGFloat(segmentCount)
+      let point = CGPoint(
+        x: badgeCenter.x + ringRadius * cos(angle),
+        y: badgeCenter.y + ringRadius * sin(angle)
       )
+      if segment == 0 {
+        ring.move(to: point)
+      } else {
+        ring.line(to: point)
+      }
     }
     ring.stroke()
 
