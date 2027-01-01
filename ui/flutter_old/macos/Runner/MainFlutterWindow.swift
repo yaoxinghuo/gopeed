@@ -1,69 +1,129 @@
 import Cocoa
 import FlutterMacOS
-import QuartzCore
 import window_manager
 
+/// Draws the normal application icon with a Chrome-style download badge in the
+/// bottom-right corner. NSDockTile only exposes notification-style badges, so
+/// both the count and its progress ring are rendered in this content view.
 class DockProgressView: NSView {
-  private let iconView = NSImageView()
-  private let trackLayer = CAShapeLayer()
-  private let progressLayer = CAShapeLayer()
+  private let icon: NSImage?
+  private var taskCount = 0
+  private var progress: Double?
+  private var spinStart: Date?
 
   init(frame frameRect: NSRect, icon: NSImage?) {
+    self.icon = icon
     super.init(frame: frameRect)
-
-    wantsLayer = true
-    iconView.image = icon
-    iconView.imageScaling = .scaleAxesIndependently
-    addSubview(iconView)
-
-    for layer in [trackLayer, progressLayer] {
-      layer.fillColor = nil
-      layer.lineWidth = 3
-      layer.lineCap = .round
-      layer.strokeStart = 0
-      self.layer?.addSublayer(layer)
-    }
-    trackLayer.strokeColor = NSColor.systemGray.withAlphaComponent(0.4).cgColor
-    progressLayer.strokeColor = NSColor.systemBlue.cgColor
   }
 
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
   }
 
-  func update(progress: Double?) {
-    progressLayer.removeAllAnimations()
-    if let progress {
-      progressLayer.strokeStart = 0
-      progressLayer.strokeEnd = max(0, min(progress, 1))
-    } else {
-      progressLayer.strokeStart = 0
-      progressLayer.strokeEnd = 0.22
-      let rotation = CABasicAnimation(keyPath: "transform.rotation")
-      rotation.fromValue = 0
-      rotation.toValue = CGFloat.pi * 2
-      rotation.duration = 1
-      rotation.repeatCount = .infinity
-      progressLayer.add(rotation, forKey: "dockProgressSpin")
+  override var isFlipped: Bool { true }
+
+  func update(taskCount: Int, progress: Double?) {
+    self.taskCount = taskCount
+    if self.progress == nil && progress != nil {
+      spinStart = nil
+    } else if self.progress != nil && progress == nil {
+      spinStart = Date()
     }
+    self.progress = progress
+    needsDisplay = true
   }
 
-  override func layout() {
-    super.layout()
-    iconView.frame = bounds.insetBy(dx: 5, dy: 5)
+  override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
+    guard bounds.width > 0, bounds.height > 0 else { return }
 
-    let diameter = max(0, min(bounds.width, bounds.height) - 7)
-    let ringRect = CGRect(
-      x: (bounds.width - diameter) / 2,
-      y: (bounds.height - diameter) / 2,
-      width: diameter,
-      height: diameter
-    )
-    let ringPath = CGPath(ellipseIn: ringRect, transform: nil)
-    for layer in [trackLayer, progressLayer] {
-      layer.frame = bounds
-      layer.path = ringPath
+    let iconRect = bounds.insetBy(dx: 1, dy: 1)
+    if let icon {
+      icon.draw(
+        in: iconRect,
+        from: CGRect(origin: .zero, size: icon.size),
+        operation: .sourceOver,
+        fraction: 1,
+        respectFlipped: true,
+        hints: nil
+      )
     }
+
+    let tileSide = min(bounds.width, bounds.height)
+    let badgeDiameter = tileSide * 0.48
+    let badgeInset = tileSide * 0.015
+    let badgeRect = CGRect(
+      x: bounds.width - badgeDiameter - badgeInset,
+      y: bounds.height - badgeDiameter - badgeInset,
+      width: badgeDiameter,
+      height: badgeDiameter
+    )
+    let badgeCenter = CGPoint(x: badgeRect.midX, y: badgeRect.midY)
+
+    let badgePath = NSBezierPath(ovalIn: badgeRect)
+    let shadow = NSShadow()
+    shadow.shadowColor = NSColor.black.withAlphaComponent(0.2)
+    shadow.shadowBlurRadius = 2
+    shadow.shadowOffset = NSSize(width: 0, height: -1)
+    NSGraphicsContext.saveGraphicsState()
+    shadow.set()
+    NSColor.white.setFill()
+    badgePath.fill()
+    NSGraphicsContext.restoreGraphicsState()
+
+    let ringLineWidth = max(1.5, tileSide * 0.032)
+    let ringRadius = badgeRect.width / 2 + ringLineWidth * 0.35
+    let ringRect = CGRect(
+      x: badgeCenter.x - ringRadius,
+      y: badgeCenter.y - ringRadius,
+      width: ringRadius * 2,
+      height: ringRadius * 2
+    )
+
+    NSColor.systemGray.withAlphaComponent(0.28).setStroke()
+    let track = NSBezierPath(ovalIn: ringRect)
+    track.lineWidth = ringLineWidth
+    track.stroke()
+
+    NSColor.systemBlue.setStroke()
+    let ring = NSBezierPath()
+    ring.lineWidth = ringLineWidth
+    ring.lineCapStyle = .round
+    if let progress {
+      let endAngle = -CGFloat.pi / 2 + CGFloat.pi * 2 * CGFloat(max(0, min(progress, 1)))
+      ring.appendArc(
+        withCenter: badgeCenter,
+        radius: ringRadius,
+        startAngle: -CGFloat.pi / 2,
+        endAngle: endAngle,
+        clockwise: true
+      )
+    } else {
+      let elapsed = spinStart.map { Date().timeIntervalSince($0) } ?? 0
+      let startAngle = -CGFloat.pi / 2 + CGFloat(elapsed) * 2
+      ring.appendArc(
+        withCenter: badgeCenter,
+        radius: ringRadius,
+        startAngle: startAngle,
+        endAngle: startAngle + 1.6,
+        clockwise: true
+      )
+    }
+    ring.stroke()
+
+    let countText = taskCount > 99 ? "99+" : "\(taskCount)"
+    let attributes: [NSAttributedString.Key: Any] = [
+      .font: NSFont.systemFont(ofSize: badgeDiameter * 0.46, weight: .semibold),
+      .foregroundColor: NSColor.black.withAlphaComponent(0.82),
+    ]
+    let textSize = (countText as NSString).size(withAttributes: attributes)
+    let textRect = CGRect(
+      x: badgeCenter.x - textSize.width / 2,
+      y: badgeCenter.y - textSize.height / 2,
+      width: textSize.width,
+      height: textSize.height
+    )
+    (countText as NSString).draw(in: textRect, withAttributes: attributes)
   }
 }
 
@@ -131,13 +191,14 @@ class MainFlutterWindow: NSWindow {
       dockProgressView = progressView
       dockTile.contentView = progressView
     }
-    progressView.update(progress: progress)
-    dockTile.badgeLabel = "\(taskCount)"
+    progressView.update(taskCount: taskCount, progress: progress)
+    dockTile.badgeLabel = nil
     dockTile.display()
 
     if progress == nil && dockProgressRefreshTimer == nil {
       // The Dock renders a snapshot, so request redraws for the indeterminate ring.
-      dockProgressRefreshTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { _ in
+      dockProgressRefreshTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+        self?.dockProgressView?.needsDisplay = true
         NSApp.dockTile.display()
       }
     } else if progress != nil {
