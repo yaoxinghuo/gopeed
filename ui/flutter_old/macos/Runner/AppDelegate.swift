@@ -26,6 +26,7 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   override func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    clearDockCompletion()
     if !flag {
       for window in NSApp.windows {
         if !window.isVisible {
@@ -36,6 +37,17 @@ class AppDelegate: FlutterAppDelegate {
       }
     }
     return true
+  }
+
+  override func applicationDidBecomeActive(_ notification: Notification) {
+    super.applicationDidBecomeActive(notification)
+    clearDockCompletion()
+  }
+
+  private func clearDockCompletion() {
+    for window in NSApp.windows {
+      (window as? MainFlutterWindow)?.clearCompletedDownload()
+    }
   }
 
   override func application(_ sender: NSApplication, openFile filename: String) -> Bool {

@@ -61,23 +61,31 @@ class DockProgressBridge {
       'progress': snapshot.progress,
     });
   }
+
+  static Future<void> showCompletion() async {
+    await _channel.invokeMethod<void>('showCompletion');
+  }
 }
 
 /// Keeps the Dock badge and progress ring in sync, independently of the task UI.
 class DockProgressService extends GetxService {
   DockProgressService({
-    Future<List<Task>> Function()? fetchRunningTasks,
+    Future<List<Task>> Function()? fetchTasks,
     Future<void> Function(DockProgressSnapshot snapshot)? write,
+    Future<void> Function()? showCompletion,
     this.refreshInterval = const Duration(seconds: 1),
-  })  : _fetchRunningTasks =
-            fetchRunningTasks ?? (() => api.getTasks([Status.running])),
-        _write = write ?? DockProgressBridge.update;
+  })  : _fetchTasks =
+            fetchTasks ?? (() => api.getTasks([Status.running, Status.done])),
+        _write = write ?? DockProgressBridge.update,
+        _showCompletion = showCompletion ?? DockProgressBridge.showCompletion;
 
-  final Future<List<Task>> Function() _fetchRunningTasks;
+  final Future<List<Task>> Function() _fetchTasks;
   final Future<void> Function(DockProgressSnapshot snapshot) _write;
+  final Future<void> Function() _showCompletion;
   final Duration refreshInterval;
 
   Timer? _timer;
+  Set<String>? _knownCompletedTaskIds;
   bool _refreshing = false;
   bool _stopped = false;
 
@@ -94,8 +102,24 @@ class DockProgressService extends GetxService {
     if (_stopped || _refreshing) return;
     _refreshing = true;
     try {
-      final tasks = await _fetchRunningTasks();
+      final tasks = await _fetchTasks();
       if (_stopped) return;
+
+      final completedTaskIds = tasks
+          .where((task) => task.status == Status.done)
+          .map((task) => task.id)
+          .toSet();
+      final previousCompletedTaskIds = _knownCompletedTaskIds;
+      _knownCompletedTaskIds = completedTaskIds;
+      if (previousCompletedTaskIds != null &&
+          completedTaskIds.difference(previousCompletedTaskIds).isNotEmpty) {
+        try {
+          await _showCompletion();
+        } catch (_) {
+          // A progress-only native side should still receive regular updates.
+        }
+      }
+
       await _write(aggregateDockProgress(tasks));
     } catch (_) {
       // Keep the last known Dock state if the local API is temporarily busy.

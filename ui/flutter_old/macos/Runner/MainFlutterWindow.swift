@@ -10,6 +10,7 @@ class DockProgressView: NSView {
   private var taskCount = 0
   private var progress: Double?
   private var spinStart: Date?
+  private var showsCompletion = false
 
   init(frame frameRect: NSRect, icon: NSImage?) {
     self.icon = icon
@@ -23,6 +24,7 @@ class DockProgressView: NSView {
   override var isFlipped: Bool { true }
 
   func update(taskCount: Int, progress: Double?) {
+    showsCompletion = false
     self.taskCount = taskCount
     if self.progress == nil && progress != nil {
       spinStart = nil
@@ -30,6 +32,13 @@ class DockProgressView: NSView {
       spinStart = Date()
     }
     self.progress = progress
+    needsDisplay = true
+  }
+
+  func showCompletion() {
+    showsCompletion = true
+    progress = nil
+    spinStart = nil
     needsDisplay = true
   }
 
@@ -50,8 +59,8 @@ class DockProgressView: NSView {
     }
 
     let tileSide = min(bounds.width, bounds.height)
-    let badgeDiameter = tileSide * 0.42
-    let badgeInset = tileSide * 0.04
+    let badgeDiameter = tileSide * (showsCompletion ? 0.34 : 0.42)
+    let badgeInset = tileSide * (showsCompletion ? 0.05 : 0.04)
     let badgeRect = CGRect(
       x: bounds.width - badgeDiameter - badgeInset,
       y: bounds.height - badgeDiameter - badgeInset,
@@ -67,9 +76,35 @@ class DockProgressView: NSView {
     shadow.shadowOffset = NSSize(width: 0, height: -1)
     NSGraphicsContext.saveGraphicsState()
     shadow.set()
-    NSColor.white.setFill()
+    if showsCompletion {
+      NSColor.systemGreen.setFill()
+    } else {
+      NSColor.white.setFill()
+    }
     badgePath.fill()
     NSGraphicsContext.restoreGraphicsState()
+
+    if showsCompletion {
+      NSColor.white.setStroke()
+      let check = NSBezierPath()
+      check.lineWidth = max(2, tileSide * 0.035)
+      check.lineCapStyle = .round
+      check.lineJoinStyle = .round
+      check.move(to: CGPoint(
+        x: badgeCenter.x - badgeDiameter * 0.2,
+        y: badgeCenter.y
+      ))
+      check.line(to: CGPoint(
+        x: badgeCenter.x - badgeDiameter * 0.05,
+        y: badgeCenter.y + badgeDiameter * 0.15
+      ))
+      check.line(to: CGPoint(
+        x: badgeCenter.x + badgeDiameter * 0.22,
+        y: badgeCenter.y - badgeDiameter * 0.17
+      ))
+      check.stroke()
+      return
+    }
 
     let ringLineWidth = max(1.5, tileSide * 0.032)
     let ringRadius = badgeRect.width / 2 + ringLineWidth * 0.35
@@ -131,6 +166,9 @@ class MainFlutterWindow: NSWindow {
   private var dockProgressChannel: FlutterMethodChannel?
   private var dockProgressView: DockProgressView?
   private var dockProgressRefreshTimer: Timer?
+  private var activeTaskCount = 0
+  private var activeProgress: Double?
+  private var completionPending = false
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController.init()
@@ -150,61 +188,111 @@ class MainFlutterWindow: NSWindow {
       binaryMessenger: controller.engine.binaryMessenger
     )
     channel.setMethodCallHandler { [weak self] call, result in
-      guard call.method == "update",
-            let arguments = call.arguments as? [String: Any],
-            let taskCount = arguments["taskCount"] as? Int,
-            taskCount >= 0 else {
+      switch call.method {
+      case "showCompletion":
+        DispatchQueue.main.async {
+          self?.showDockCompletion()
+          result(nil)
+        }
+      case "update":
+        guard let arguments = call.arguments as? [String: Any],
+              let taskCount = arguments["taskCount"] as? Int,
+              taskCount >= 0 else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        let progress = (arguments["progress"] as? NSNumber)?.doubleValue
+        DispatchQueue.main.async {
+          self?.updateDockTile(taskCount: taskCount, progress: progress)
+          result(nil)
+        }
+      default:
         result(FlutterMethodNotImplemented)
-        return
-      }
-      let progress = (arguments["progress"] as? NSNumber)?.doubleValue
-
-      DispatchQueue.main.async {
-        self?.updateDockTile(taskCount: taskCount, progress: progress)
-        result(nil)
       }
     }
     dockProgressChannel = channel
   }
 
+  private func makeDockProgressView() -> DockProgressView {
+    if let existingView = dockProgressView {
+      return existingView
+    }
+    let progressView = DockProgressView(
+      frame: NSRect(origin: .zero, size: NSApp.dockTile.size),
+      icon: NSApp.applicationIconImage
+    )
+    progressView.autoresizingMask = [.width, .height]
+    dockProgressView = progressView
+    NSApp.dockTile.contentView = progressView
+    return progressView
+  }
+
   private func updateDockTile(taskCount: Int, progress: Double?) {
-    let dockTile = NSApp.dockTile
-    guard taskCount > 0 else {
-      dockProgressRefreshTimer?.invalidate()
-      dockProgressRefreshTimer = nil
-      dockProgressView = nil
-      dockTile.contentView = nil
-      dockTile.badgeLabel = nil
-      dockTile.display()
+    activeTaskCount = taskCount
+    activeProgress = progress
+
+    if taskCount > 0 {
+      makeDockProgressView().update(taskCount: taskCount, progress: progress)
+    } else if completionPending {
+      makeDockProgressView().showCompletion()
+    } else {
+      clearDockTile()
       return
     }
 
-    let progressView: DockProgressView
-    if let existingView = dockProgressView {
-      progressView = existingView
-    } else {
-      progressView = DockProgressView(
-        frame: NSRect(origin: .zero, size: dockTile.size),
-        icon: NSApp.applicationIconImage
-      )
-      progressView.autoresizingMask = [.width, .height]
-      dockProgressView = progressView
-      dockTile.contentView = progressView
-    }
-    progressView.update(taskCount: taskCount, progress: progress)
-    dockTile.badgeLabel = nil
-    dockTile.display()
+    NSApp.dockTile.badgeLabel = nil
+    NSApp.dockTile.display()
+    updateRefreshTimer()
+  }
 
-    if progress == nil && dockProgressRefreshTimer == nil {
-      // The Dock renders a snapshot, so request redraws for the indeterminate ring.
-      dockProgressRefreshTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-        self?.dockProgressView?.needsDisplay = true
-        NSApp.dockTile.display()
-      }
-    } else if progress != nil {
-      dockProgressRefreshTimer?.invalidate()
-      dockProgressRefreshTimer = nil
+  private func showDockCompletion() {
+    completionPending = true
+    guard activeTaskCount == 0 else { return }
+    makeDockProgressView().showCompletion()
+    NSApp.dockTile.badgeLabel = nil
+    NSApp.dockTile.display()
+    stopRefreshTimer()
+  }
+
+  func clearCompletedDownload() {
+    guard completionPending else { return }
+    completionPending = false
+    if activeTaskCount > 0 {
+      makeDockProgressView().update(
+        taskCount: activeTaskCount,
+        progress: activeProgress
+      )
+      NSApp.dockTile.display()
+      updateRefreshTimer()
+    } else {
+      clearDockTile()
     }
+  }
+
+  private func clearDockTile() {
+    stopRefreshTimer()
+    dockProgressView = nil
+    NSApp.dockTile.contentView = nil
+    NSApp.dockTile.badgeLabel = nil
+    NSApp.dockTile.display()
+  }
+
+  private func updateRefreshTimer() {
+    guard activeTaskCount > 0, activeProgress == nil else {
+      stopRefreshTimer()
+      return
+    }
+    guard dockProgressRefreshTimer == nil else { return }
+    // The Dock renders a snapshot, so request redraws for the indeterminate ring.
+    dockProgressRefreshTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+      self?.dockProgressView?.needsDisplay = true
+      NSApp.dockTile.display()
+    }
+  }
+
+  private func stopRefreshTimer() {
+    dockProgressRefreshTimer?.invalidate()
+    dockProgressRefreshTimer = nil
   }
 
   override public func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {

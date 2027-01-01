@@ -8,12 +8,13 @@ import 'package:gopeed/api/model/task.dart';
 import 'package:gopeed/app/services/dock_progress_service.dart';
 
 Task _task({
+  String id = 'task',
   Status status = Status.running,
   int downloaded = 0,
   int? totalSize,
 }) {
   return Task(
-    id: 'task',
+    id: id,
     name: 'task',
     meta: Meta(
       req: Request(url: 'https://example.com/file'),
@@ -115,6 +116,11 @@ void main() {
     await DockProgressBridge.update(DockProgressSnapshot.empty);
 
     expect(lastCall?.arguments, {'taskCount': 0, 'progress': null});
+
+    await DockProgressBridge.showCompletion();
+
+    expect(lastCall?.method, 'showCompletion');
+    expect(lastCall?.arguments, isNull);
   });
 
   testWidgets('service polls independently and clears the Dock on stop',
@@ -122,7 +128,7 @@ void main() {
     var tasks = [_task(downloaded: 50, totalSize: 100)];
     final snapshots = <DockProgressSnapshot>[];
     final service = DockProgressService(
-      fetchRunningTasks: () async => tasks,
+      fetchTasks: () async => tasks,
       write: (snapshot) async => snapshots.add(snapshot),
     );
     addTearDown(service.stop);
@@ -147,12 +153,68 @@ void main() {
     expect(snapshots.length, countAfterStop);
   });
 
+  testWidgets('service ignores downloads completed before startup',
+      (tester) async {
+    var completionCount = 0;
+    final service = DockProgressService(
+      fetchTasks: () async => [
+        _task(id: 'old', status: Status.done, downloaded: 100, totalSize: 100),
+      ],
+      write: (_) async {},
+      showCompletion: () async => completionCount++,
+    );
+    addTearDown(service.stop);
+
+    service.onInit();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+
+    expect(completionCount, 0);
+    await service.stop();
+  });
+
+  testWidgets('service reports a newly completed download once',
+      (tester) async {
+    var tasks = [_task(id: 'active', downloaded: 50, totalSize: 100)];
+    var completionCount = 0;
+    final snapshots = <DockProgressSnapshot>[];
+    final service = DockProgressService(
+      fetchTasks: () async => tasks,
+      write: (snapshot) async => snapshots.add(snapshot),
+      showCompletion: () async => completionCount++,
+    );
+    addTearDown(service.stop);
+
+    service.onInit();
+    await tester.pump();
+    expect(completionCount, 0);
+
+    tasks = [
+      _task(id: 'active', status: Status.done, downloaded: 100, totalSize: 100),
+    ];
+    await tester.pump(const Duration(seconds: 1));
+    expect(completionCount, 1);
+    expect(snapshots.last.taskCount, 0);
+
+    await tester.pump(const Duration(seconds: 1));
+    expect(completionCount, 1);
+
+    tasks = [
+      ...tasks,
+      _task(id: 'next', status: Status.done, downloaded: 100, totalSize: 100),
+    ];
+    await tester.pump(const Duration(seconds: 1));
+    expect(completionCount, 2);
+
+    await service.stop();
+  });
+
   testWidgets('service keeps the last Dock state when a refresh fails',
       (tester) async {
     var fail = false;
     final snapshots = <DockProgressSnapshot>[];
     final service = DockProgressService(
-      fetchRunningTasks: () async {
+      fetchTasks: () async {
         if (fail) throw Exception('API unavailable');
         return [_task(downloaded: 50, totalSize: 100)];
       },
