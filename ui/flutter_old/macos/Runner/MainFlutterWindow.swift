@@ -59,7 +59,7 @@ class DockProgressView: NSView {
     }
 
     let tileSide = min(bounds.width, bounds.height)
-    let badgeDiameter = tileSide * (showsCompletion ? 0.34 : 0.42)
+    let badgeDiameter = tileSide * (showsCompletion ? 0.2267 : 0.28)
     let badgeInset = tileSide * (showsCompletion ? 0.05 : 0.04)
     let badgeRect = CGRect(
       x: bounds.width - badgeDiameter - badgeInset,
@@ -87,7 +87,7 @@ class DockProgressView: NSView {
     if showsCompletion {
       NSColor.white.setStroke()
       let check = NSBezierPath()
-      check.lineWidth = max(2, tileSide * 0.035)
+      check.lineWidth = max(1.5, tileSide * 0.0233)
       check.lineCapStyle = .round
       check.lineJoinStyle = .round
       check.move(to: CGPoint(
@@ -106,7 +106,7 @@ class DockProgressView: NSView {
       return
     }
 
-    let ringLineWidth = max(1.5, tileSide * 0.032)
+    let ringLineWidth = max(1.2, tileSide * 0.0213)
     let ringRadius = badgeRect.width / 2 + ringLineWidth * 0.35
     let ringRect = CGRect(
       x: badgeCenter.x - ringRadius,
